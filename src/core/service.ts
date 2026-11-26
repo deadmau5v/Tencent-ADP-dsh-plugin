@@ -28,12 +28,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export interface AdpConfig {
-  gatewayKeyEnv?: string
-  secretIdEnv?: string
-  secretKeyEnv?: string
-  spaceId?: string
-  region?: string
-  vendor?: AdpVendor
+  gatewayKeyEnv?: string | { get(): string }
+  secretIdEnv?: string | { get(): string }
+  secretKeyEnv?: string | { get(): string }
+  spaceId?: string | { get(): string }
+  region?: string | { get(): string }
+  vendor?: AdpVendor | { get(): AdpVendor }
   /** Override control-plane host (`host[:port]`, no scheme). Tests point this at the mock. */
   controlHost?: string
   controlScheme?: 'https' | 'http'
@@ -45,17 +45,56 @@ export interface AdpConfig {
   workspaceDir?: string
 }
 
-export const Config: z<AdpConfig> = z.object({
+/**
+ * DSH 0.2 resolves a schema field marked `volatile()` into a live reference
+ * object (`{ get() }`) before handing the config to `apply`. Reading through
+ * this helper keeps the service working whether it receives a plain value or
+ * such a reference.
+ */
+export function unwrapVolatile<T>(value: T | { get(): T } | undefined): T | undefined {
+  if (value !== null && typeof value === 'object' && 'get' in value && typeof value.get === 'function') {
+    return value.get()
+  }
+  return value as T | undefined
+}
+
+type PlainAdpConfig = { [K in keyof AdpConfig]: Exclude<AdpConfig[K], { get(): unknown }> }
+
+/** Replace every live reference in an ADP config with the value it currently holds. */
+export function plainAdpConfig(config: AdpConfig): PlainAdpConfig {
+  const out: Record<string, unknown> = { ...config }
+  for (const [key, value] of Object.entries(out)) {
+    if (value !== null && typeof value === 'object' && 'get' in (value as object)) {
+      out[key] = unwrapVolatile(value as { get(): unknown })
+    }
+  }
+  return out as PlainAdpConfig
+}
+
+/**
+ * Mark a field editable at runtime. DSH 0.2's `settings.update()` refuses to
+ * write a path the schema does not mark volatile, so the site card's vendor and
+ * workspace switch depend on this. Schemastery only grew `volatile()` in the
+ * 3.18.x line DSH 0.2 ships; older resolvers get the equivalent meta flag.
+ */
+export function volatileField<T>(schema: T): T {
+  const node = schema as unknown as { volatile?: () => T; meta?: Record<string, unknown> }
+  if (typeof node.volatile === 'function') return node.volatile()
+  if (node.meta !== undefined && typeof node.meta === 'object') node.meta.volatile = true
+  return schema
+}
+
+export const Config = z.object({
   gatewayKeyEnv: z.string().role('credential-ref').default('ADP_API_KEY'),
   secretIdEnv: z.string().role('credential-ref').default('ADP_SECRET_ID'),
   secretKeyEnv: z.string().role('credential-ref').default('ADP_SECRET_KEY'),
-  spaceId: z.string().default('default_space'),
+  spaceId: volatileField(z.string().default('default_space')),
   region: z.string().default('ap-guangzhou'),
-  vendor: z.union([
+  vendor: volatileField(z.union([
     z.const('ChinaTencentADP'),
     z.const('ChinaTencentCloud'),
     z.const('International'),
-  ]).default('ChinaTencentADP'),
+  ]).default('ChinaTencentADP')),
   controlHost: z.string(),
   controlScheme: z.union(['https', 'http']),
   gatewayBaseURL: z.string(),
@@ -116,7 +155,7 @@ export class AdpService extends Service {
   /** Test hook: pin TC3 timestamps. */
   clock: () => number = () => Math.floor(Date.now() / 1000)
 
-  private siteSource?: () => { vendor: SiteVendor; spaceId?: string }
+  private siteSource?: () => { vendor: SiteVendor; spaceId?: string } | undefined
   private liveVendor?: AdpVendor
   private liveSpaceId?: string
 
@@ -125,7 +164,7 @@ export class AdpService extends Service {
   }
 
   /** Settings-resolved site choice, when `ctx.settings` is present. */
-  attachSiteSource(source: () => { vendor: SiteVendor; spaceId?: string }): void {
+  attachSiteSource(source: () => { vendor: SiteVendor; spaceId?: string } | undefined): void {
     this.siteSource = source
   }
 
@@ -141,29 +180,29 @@ export class AdpService extends Service {
   }
 
   gatewayKeyRef(): CredentialRef {
-    return credentialRef(this.config.gatewayKeyEnv ?? DEFAULT_GATEWAY_ENV)
+    return credentialRef(unwrapVolatile(this.config.gatewayKeyEnv) ?? DEFAULT_GATEWAY_ENV)
   }
 
   secretIdRef(): CredentialRef {
-    return credentialRef(this.config.secretIdEnv ?? DEFAULT_SECRET_ID_ENV)
+    return credentialRef(unwrapVolatile(this.config.secretIdEnv) ?? DEFAULT_SECRET_ID_ENV)
   }
 
   secretKeyRef(): CredentialRef {
-    return credentialRef(this.config.secretKeyEnv ?? DEFAULT_SECRET_KEY_ENV)
+    return credentialRef(unwrapVolatile(this.config.secretKeyEnv) ?? DEFAULT_SECRET_KEY_ENV)
   }
 
   vendor(): AdpVendor {
     if (this.liveVendor) return this.liveVendor
     const site = this.siteSource?.()
     if (site?.vendor) return site.vendor
-    return this.config.vendor ?? 'ChinaTencentADP'
+    return unwrapVolatile(this.config.vendor) ?? 'ChinaTencentADP'
   }
 
   spaceId(): string {
     if (this.liveSpaceId) return this.liveSpaceId
     const site = this.siteSource?.()
     if (site?.spaceId?.trim()) return site.spaceId.trim()
-    return this.config.spaceId || 'default_space'
+    return unwrapVolatile(this.config.spaceId) || 'default_space'
   }
 
   async listSpaces(signal?: AbortSignal): Promise<Array<{ id: string; name: string }>> {
@@ -179,7 +218,7 @@ export class AdpService extends Service {
   }
 
   region(): string {
-    return this.config.region || 'ap-guangzhou'
+    return unwrapVolatile(this.config.region) || 'ap-guangzhou'
   }
 
   userId(): string {
@@ -432,7 +471,7 @@ export class AdpService extends Service {
     return found.filter((d): d is PluginDetail => d !== undefined)
   }
 
-  async listModels(scene = MODEL_SCENE_AGENT, signal?: AbortSignal): Promise<Array<{ id: string; name: string; contextWindow?: number }>> {
+  async listModels(scene = MODEL_SCENE_AGENT, signal?: AbortSignal): Promise<Array<{ id: string; name: string; contextWindow?: number; inputModalities?: readonly ('text' | 'image')[] }>> {
     try {
       const data = await this.call('DescribeModelList', { ModelScene: scene }, signal)
       const models = normalizeModelList(data)
@@ -529,7 +568,7 @@ export const name = 'adp-core'
 export const inject = ['credentials']
 
 export function apply(ctx: Context, config: AdpConfig): void {
-  ctx.plugin(AdpService, config)
+  ctx.plugin(AdpService, plainAdpConfig(config))
 }
 
 export default AdpService

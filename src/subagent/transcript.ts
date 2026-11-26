@@ -6,8 +6,8 @@
  * @module @tencentcloudadp/dsh-adp/subagent/transcript
  */
 
+import * as dshLlm from '@deepseek-ai/dsh-llm'
 import {
-  CallId,
   createAssistantMessage,
   createToolResultMessage,
   createUserMessage,
@@ -18,6 +18,14 @@ import type {
   SubagentDescriptorData,
   SubagentResult,
 } from '@deepseek-ai/dsh-subagent'
+
+type ToolCallId = Extract<ContentBlock, { type: 'tool-call' }>['id']
+type ToolCallIdFactory = (id: string) => ToolCallId
+const { ToolCallId: modernCallId, CallId: legacyCallId } = dshLlm as {
+  ToolCallId?: ToolCallIdFactory
+  CallId?: ToolCallIdFactory
+}
+const CallId = modernCallId ?? legacyCallId ?? ((id: string) => id as ToolCallId)
 
 /** Default cap for ADP reasoning and procedure detail copied to the session. */
 export const DEFAULT_MAX_TRACE_CHARS = 256 * 1024

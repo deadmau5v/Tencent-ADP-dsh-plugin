@@ -81,29 +81,30 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-runtime"
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-agent": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-credentials": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-invariants": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-jobs": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-launch-environment": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-llm": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-settings": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-session": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-skill": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-subagent": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-system-prompt": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-timeout": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-tool-subagent": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-tools": "^0.1.0-rc.6",
-    "@deepseek-ai/dsh-web": "^0.1.0-rc.6",
+    "@deepseek-ai/dsh-agent": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-credentials": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-invariants": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-jobs": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-launch-environment": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-llm": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-settings": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-session": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-skill": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-subagent": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-system-prompt": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-timeout": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-tool-subagent": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-tools": "^0.1.0-rc.6 || ^0.2.0",
+    "@deepseek-ai/dsh-web": "^0.1.0-rc.6 || ^0.2.0",
     "@deepseek-ai/schemastery": "^3.18.1"
   },
   "peerDependenciesMeta": {

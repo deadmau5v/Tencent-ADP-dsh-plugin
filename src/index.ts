@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { registerAdpWebRoutes } from './account.ts'
 import { registerSiteSettings } from './site.ts'
-import { AdpService, apply as applyCore, type AdpConfig } from './core/service.ts'
+import { AdpService, apply as applyCore, unwrapVolatile, type AdpConfig } from './core/service.ts'
 export { AdpService, Config, name, inject, isExternallyCallable, normalizePluginDetail } from './core/service.ts'
 export type { AdpConfig, AdpVendor, PluginDetail, ApiToolInfo, ParamDecl } from './core/service.ts'
 export { AdpError, MISSING_CREDENTIAL, INVALID_CREDENTIAL } from './core/errors.ts'
@@ -52,9 +52,11 @@ export {
  * this `apply` (which registers `/adp/account/login-url`) would never run.
  */
 export function apply(ctx: Context, config: AdpConfig): void {
+  // DSH 0.2 hands over live references for `volatile()` fields; the service
+  // validates its own Config, so hand it plain values only.
   applyCore(ctx, config)
   ctx.inject(['settings', 'adp'], (settingsCtx) => {
-    registerSiteSettings(settingsCtx, config.vendor)
+    registerSiteSettings(settingsCtx, unwrapVolatile(config.vendor))
   })
   ctx.inject(['webServer'], (webCtx) => {
     registerAdpWebRoutes(webCtx)

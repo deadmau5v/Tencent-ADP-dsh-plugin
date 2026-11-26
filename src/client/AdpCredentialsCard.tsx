@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Button, IconChevronDownOutline14, Input, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AdpIcon } from './AdpIcon.tsx'
 import { t as catalogT, type AdpLocaleKey, type Translate } from './locales.ts'
 import { fetchSiteVendor, saveSiteSettings, type SiteSpace, type SiteVendor } from './site.ts'
@@ -40,6 +39,21 @@ const CSS = `
 .adp-dsh-spaceSelect,.adp-dsh-spaceInput{appearance:none;font:inherit;color:inherit;width:100%;border:1px solid var(--dsw-alias-border-l2);background:transparent;border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.4}
 .adp-dsh-spaceSelect:focus-visible,.adp-dsh-spaceInput:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .adp-dsh-spaceRow{display:flex;gap:8px;align-items:center}
+.adp-dsh-btn{appearance:none;font:inherit;cursor:pointer;white-space:nowrap;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);padding:5px 10px;font-size:12px;line-height:18px;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.adp-dsh-btn:hover:not(:disabled){border-color:var(--dsw-alias-label-dimmed)}
+.adp-dsh-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.adp-dsh-btn:disabled{cursor:default;opacity:.5}
+.adp-dsh-btnPrimary{border-color:transparent;background:var(--dsw-alias-brand-primary);color:#fff}
+.adp-dsh-btnPrimary:hover:not(:disabled){filter:brightness(1.05);border-color:transparent}
+.adp-dsh-btnGhost{border-color:transparent;color:var(--dsw-alias-label-secondary)}
+.adp-dsh-btnOutline{border-color:var(--dsw-alias-border-l2)}
+.adp-dsh-input{appearance:none;font:inherit;color:inherit;width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:transparent;border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.4}
+.adp-dsh-input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.adp-dsh-input:disabled{opacity:.6}
+.adp-dsh-dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block;background:var(--dsw-alias-label-tertiary)}
+.adp-dsh-dot[data-state=done]{background:var(--dsw-alias-state-business-primary,#2fbf71)}
+.adp-dsh-dot[data-state=warning]{background:var(--dsw-alias-label-warning,#e0a400)}
+.adp-dsh-dot[data-state=error]{background:var(--dsw-alias-label-error,#e5484d)}
 .adp-dsh-helpWrap{position:relative;display:inline-flex;flex:none;padding:6px;margin:-6px}
 .adp-dsh-helpBtn{appearance:none;font:inherit;cursor:pointer;width:16px;height:16px;border-radius:50%;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:14px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
 .adp-dsh-helpBtn:hover{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
@@ -80,9 +94,34 @@ export interface CredentialsApi {
   }>
 }
 
+export interface RemoteCredentialsApi {
+  describe(refs: string[]): Promise<
+    | { ok: true; value: Record<string, CredentialView> }
+    | { ok: false; error: { code?: string; message: string } }
+  >
+  set(ref: string, value: string): Promise<
+    | { ok: true; value?: unknown }
+    | { ok: false; error: { code?: string; message: string } }
+  >
+  unset(ref: string): Promise<
+    | { ok: true; value?: unknown }
+    | { ok: false; error: { code?: string; message: string } }
+  >
+}
+
+export interface RemoteFace {
+  credentials?: RemoteCredentialsApi
+}
+
 export interface ConnectionFace {
-  api: { credentials: CredentialsApi }
-  isLoopback: boolean
+  api?: { credentials: CredentialsApi }
+  isLoopback?: boolean
+}
+
+function isLocalhost(): boolean {
+  if (typeof window === 'undefined' || !window.location) return true
+  const h = window.location.hostname
+  return h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1'
 }
 
 const REFS = ['ADP_API_KEY', 'ADP_SECRET_ID', 'ADP_SECRET_KEY', 'ADP_APP_KEY'] as const
@@ -212,13 +251,20 @@ function FieldHelp({
 
 export function AdpCredentialsCard({
   connection,
+  remote,
+  defaultOpen = false,
+  variant = 'settings',
   t = (key, params) => catalogT('en', key, params),
 }: {
   connection: ConnectionFace | undefined
+  remote?: RemoteFace | undefined
+  defaultOpen?: boolean
+  /** `settings` renders a list row (0.1 Settings → Plugins); `bundle` renders a page block (0.2 Plugins panel). */
+  variant?: 'settings' | 'bundle'
   t?: Translate
 }) {
   const baseId = useId()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const [views, setViews] = useState<Record<CredRef, CredentialView>>(EMPTY_VIEWS)
   const [drafts, setDrafts] = useState<Record<CredRef, string>>(emptyDrafts)
   const [saving, setSaving] = useState(false)
@@ -236,17 +282,29 @@ export function AdpCredentialsCard({
   }, [])
 
   const refresh = useCallback(async () => {
-    const api = connection?.api.credentials
-    if (!api) return
+    const remoteApi = remote?.credentials
+    const legacyApi = connection?.api?.credentials
+    if (!remoteApi && !legacyApi) return
     try {
-      const response = await api.describe({ refs: [...REFS] })
-      if (!response.result.ok) {
-        setError(response.result.error.message)
-        return
+      let credMap: Record<string, CredentialView> | undefined
+      if (remoteApi) {
+        const res = await remoteApi.describe([...REFS])
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        credMap = res.value
+      } else if (legacyApi) {
+        const response = await legacyApi.describe({ refs: [...REFS] })
+        if (!response.result.ok) {
+          setError(response.result.error.message)
+          return
+        }
+        credMap = response.result.value.credentials
       }
       const next = { ...EMPTY_VIEWS }
       for (const ref of REFS) {
-        const view = response.result.value.credentials[ref]
+        const view = credMap?.[ref]
         next[ref] = {
           configured: view?.configured ?? false,
           writable: view?.writable ?? true,
@@ -258,7 +316,7 @@ export function AdpCredentialsCard({
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
     }
-  }, [connection])
+  }, [connection, remote])
 
   useEffect(() => {
     void refresh()
@@ -284,13 +342,14 @@ export function AdpCredentialsCard({
     }
   }, [open])
 
-  const loopback = connection?.isLoopback === true
+  const loopback = connection?.isLoopback !== undefined ? connection.isLoopback === true : isLocalhost()
   const dirty = REFS.some((ref) => drafts[ref].length > 0)
 
   async function onSave(event?: FormEvent): Promise<void> {
     event?.preventDefault()
-    const api = connection?.api.credentials
-    if (!api || !loopback || !dirty || saving) return
+    const remoteApi = remote?.credentials
+    const legacyApi = connection?.api?.credentials
+    if ((!remoteApi && !legacyApi) || !loopback || !dirty || saving) return
     setSaving(true)
     setError(undefined)
     try {
@@ -298,10 +357,18 @@ export function AdpCredentialsCard({
         const value = drafts[ref]
         if (!value) continue
         if (!views[ref].writable) continue
-        const response = await api.set({ ref, value })
-        if (!response.result.ok) {
-          setError(response.result.error.message)
-          return
+        if (remoteApi) {
+          const res = await remoteApi.set(ref, value)
+          if (!res.ok) {
+            setError(res.error.message)
+            return
+          }
+        } else if (legacyApi) {
+          const response = await legacyApi.set({ ref, value })
+          if (!response.result.ok) {
+            setError(response.result.error.message)
+            return
+          }
         }
       }
       setDrafts(emptyDrafts())
@@ -327,14 +394,23 @@ export function AdpCredentialsCard({
   }
 
   async function onClear(ref: CredRef): Promise<void> {
-    const api = connection?.api.credentials
-    if (!api || !loopback || !views[ref].writable) return
+    const remoteApi = remote?.credentials
+    const legacyApi = connection?.api?.credentials
+    if ((!remoteApi && !legacyApi) || !loopback || !views[ref].writable) return
     setError(undefined)
     try {
-      const response = await api.unset({ ref })
-      if (!response.result.ok) {
-        setError(response.result.error.message)
-        return
+      if (remoteApi) {
+        const res = await remoteApi.unset(ref)
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+      } else if (legacyApi) {
+        const response = await legacyApi.unset({ ref })
+        if (!response.result.ok) {
+          setError(response.result.error.message)
+          return
+        }
       }
       setDrafts((prev) => ({ ...prev, [ref]: '' }))
       await refresh()
@@ -397,8 +473,9 @@ export function AdpCredentialsCard({
     }
   }
 
+  const Root = variant === 'bundle' ? 'div' : 'li'
   return (
-    <li className={`adp-dsh-card${open ? ' adp-dsh-cardOpen' : ''}`}>
+    <Root className={`adp-dsh-card${open ? ' adp-dsh-cardOpen' : ''}`}>
       <button
         type="button"
         className="adp-dsh-header"
@@ -414,7 +491,15 @@ export function AdpCredentialsCard({
           <span className="adp-dsh-description">{t('description')}</span>
         </span>
         {dirty ? <span className="adp-dsh-pending">{t('unsaved')}</span> : null}
-        <IconChevronDownOutline14 className={`adp-dsh-chevron${open ? ' adp-dsh-chevronOpen' : ''}`} />
+        <svg
+          className={`adp-dsh-chevron${open ? ' adp-dsh-chevronOpen' : ''}`}
+          width="14"
+          height="14"
+          viewBox="0 0 14 14"
+          aria-hidden="true"
+        >
+          <path d="M3.5 5.25 7 8.75l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
       {open ? (
         <form className="adp-dsh-body" onSubmit={(event) => void onSave(event)}>
@@ -469,15 +554,14 @@ export function AdpCredentialsCard({
                   placeholder={spaceId && spaceId !== 'default_space' ? spaceId : t('spacePlaceholder')}
                   onChange={(event) => setSpaceDraft(event.target.value)}
                 />
-                <Button
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
+                  className="adp-dsh-btn adp-dsh-btnOutline"
                   disabled={siteBusy || !spaceDraft.trim()}
                   onClick={() => void onSpace(spaceDraft)}
                 >
                   {t('spaceApply')}
-                </Button>
+                </button>
               </div>
             )}
             <p className="adp-dsh-hint">
@@ -507,17 +591,18 @@ export function AdpCredentialsCard({
                     </span>
                     <span className="adp-dsh-badges">
                       <span className="adp-dsh-badge">
-                        <StateDot state={badge.state} size={8} />
+                        <span className="adp-dsh-dot" data-state={badge.state} aria-hidden="true" />
                         {t(badge.key)}
                       </span>
                       {view.configured && writable ? (
-                        <Button type="button" variant="ghost" size="sm" onClick={() => void onClear(field.ref)}>
+                        <button type="button" className="adp-dsh-btn adp-dsh-btnGhost" onClick={() => void onClear(field.ref)}>
                           {t('clear')}
-                        </Button>
+                        </button>
                       ) : null}
                     </span>
                   </div>
-                  <Input
+                  <input
+                    className="adp-dsh-input"
                     id={fieldId}
                     type="password"
                     autoComplete="off"
@@ -540,15 +625,15 @@ export function AdpCredentialsCard({
           </div>
           <div className="adp-dsh-footer">
             {error ? <p className="adp-dsh-error" role="status">{error}</p> : null}
-            <Button type="button" variant="ghost" size="sm" disabled={!dirty || saving} onClick={onDiscard}>
+            <button type="button" className="adp-dsh-btn adp-dsh-btnGhost" disabled={!dirty || saving} onClick={onDiscard}>
               {t('discard')}
-            </Button>
-            <Button type="submit" variant="primary" size="sm" disabled={!dirty || saving || !loopback}>
+            </button>
+            <button type="submit" className="adp-dsh-btn adp-dsh-btnPrimary" disabled={!dirty || saving || !loopback}>
               {saving ? t('saving') : t('save')}
-            </Button>
+            </button>
           </div>
         </form>
       ) : null}
-    </li>
+    </Root>
   )
 }

@@ -18,19 +18,99 @@ import { GATEWAY_CHAT_PATH } from '../core/hosts.ts'
 import { AdpError, INVALID_CREDENTIAL, MISSING_CREDENTIAL } from '../core/errors.ts'
 import { BUILTIN_MODELS } from '../core/models.ts'
 import type { AdpService } from '../core/service.ts'
-import { httpErrorCode, serializeRequest } from './serialize.ts'
+import {
+  httpErrorCode,
+  serializeRequest,
+  type ImageSerializationContext,
+  type PreparedImageVersion,
+} from './serialize.ts'
 import { parseSse, translate } from './sse.ts'
 
 const STREAM_IDLE = 'LLM_STREAM_IDLE_TIMEOUT'
 const DEFAULT_IDLE_MS = 300_000
 const DEFAULT_CONTEXT = 256_000
+const DEFAULT_IMAGE_MAX_BYTES = 1_048_576
+
+export interface AttachmentProviderLike {
+  readImageRequest(
+    ref: Record<string, unknown>,
+    target: { width: number; height: number; maxBytes: number },
+    signal?: AbortSignal,
+  ): Promise<PreparedImageVersion>
+  imageHostPath?(ref: Record<string, unknown>): string | undefined
+}
 
 export interface AdpAdapterHooks {
   adp: () => AdpService
-  models: () => Promise<Array<{ id: string; name: string; contextWindow?: number }>>
+  models: () => Promise<Array<{ id: string; name: string; contextWindow?: number; inputModalities?: readonly ('text' | 'image')[] }>>
   resolveApiKey: () => Promise<string>
   retryPolicy: ResolvedRetryPolicy
   streamIdleTimeoutMs: number
+  resolveAttachments?: () => AttachmentProviderLike | undefined
+  resolveImageAccess?: (
+    attachments: AttachmentProviderLike,
+    ref: Record<string, unknown>,
+  ) => { readonlyPath: string } | undefined
+}
+
+function collectImageRefs(options: GenerateOptions): Map<string, Record<string, unknown>> {
+  const refs = new Map<string, Record<string, unknown>>()
+  for (const message of options.messages) {
+    for (const block of message.content) {
+      const b = block as { type: string; attachment?: Record<string, unknown>; offloaded?: boolean }
+      if (b.type === 'image' && b.attachment && b.offloaded !== true) {
+        const id = String(b.attachment.attachmentId ?? '')
+        if (id) refs.set(id, b.attachment)
+      }
+      if (b.type === 'tool-result') {
+        const inner = (block as { content?: unknown[] }).content ?? []
+        for (const sub of inner) {
+          const sb = sub as { type: string; attachment?: Record<string, unknown>; offloaded?: boolean }
+          if (sb.type === 'image' && sb.attachment && sb.offloaded !== true) {
+            const id = String(sb.attachment.attachmentId ?? '')
+            if (id) refs.set(id, sb.attachment)
+          }
+        }
+      }
+    }
+  }
+  return refs
+}
+
+async function prepareImages(
+  options: GenerateOptions,
+  hooks: AdpAdapterHooks,
+  signal: AbortSignal,
+): Promise<ImageSerializationContext | undefined> {
+  const refs = collectImageRefs(options)
+  const attachments = hooks.resolveAttachments?.()
+  const versions = new Map<string, PreparedImageVersion>()
+  if (refs.size > 0 && attachments) {
+    const entries = [...refs.entries()]
+    const loaded = await Promise.all(
+      entries.map(([, ref]) =>
+        attachments.readImageRequest(
+          ref,
+          {
+            width: Number(ref.width ?? 1024),
+            height: Number(ref.height ?? 1024),
+            maxBytes: Number(ref.bytes ?? DEFAULT_IMAGE_MAX_BYTES),
+          },
+          signal,
+        )),
+    )
+    for (let i = 0; i < entries.length; i++) {
+      versions.set(entries[i]![0], loaded[i]!)
+    }
+  }
+  if (refs.size === 0 && !attachments) return undefined
+  return {
+    versions,
+    resolveImageAccess: (ref) =>
+      attachments && hooks.resolveImageAccess
+        ? hooks.resolveImageAccess(attachments, ref)
+        : undefined,
+  }
 }
 
 export class AdpAdapter extends LlmAdapter {
@@ -53,7 +133,7 @@ export class AdpAdapter extends LlmAdapter {
       provider,
       id: model.id,
       name: model.name,
-      inputModalities: ['text' as const],
+      inputModalities: [...(model.inputModalities ?? ['text', 'image'])] as ('text' | 'image')[],
     }))
   }
 
@@ -64,7 +144,7 @@ export class AdpAdapter extends LlmAdapter {
       provider,
       id: model,
       name: configured?.name ?? model,
-      inputModalities: ['text'],
+      inputModalities: [...(configured?.inputModalities ?? ['text', 'image'])] as ('text' | 'image')[],
       context: { contextWindow: configured?.contextWindow ?? DEFAULT_CONTEXT },
     }
   }
@@ -112,7 +192,8 @@ export class AdpAdapter extends LlmAdapter {
     apiKey: string,
     onComment: () => void,
   ): AsyncIterable<StreamChunk> {
-    const payload = JSON.stringify(serializeRequest(options))
+    const imageContext = await prepareImages(options, this.hooks, signal)
+    const payload = JSON.stringify(serializeRequest(options, imageContext))
     const headers = {
       authorization: `Bearer ${apiKey}`,
       'content-type': 'application/json',

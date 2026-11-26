@@ -25,6 +25,20 @@ Control-plane AKSK (`ADP_SECRET_ID` / `ADP_SECRET_KEY`) signs `DescribeModelList
 
 Missing AKSK, an empty parse, or a swallowed control-plane error falls back to the builtin six (`Hunyuan/hy3`, DeepSeek V4, GLM / Kimi / MiniMax). A populated picker does not prove the live catalog loaded.
 
+### Custom models (`llm-adp.config.models`)
+
+The optional `models` list extends the live catalog (or the builtin fallback) by exact model ID. Matching IDs override supplied fields without duplicating entries; unspecified metadata is preserved. A new entry defaults its display name to its ID. Changes are read through volatile settings on each lookup.
+
+```yaml
+- id: llm-adp
+  config:
+    models:
+      - id: Hunyuan/hy4
+        name: Hunyuan Hy4
+```
+
+Optional metadata: `contextWindow` (positive integer) and `inputModalities` (a nonempty list of `text` / `image`). Omit metadata unless verified for the route. Adding a catalog entry does not grant gateway access or verify model availability; the exact ID is sent unchanged to the gateway. This example uses the release ID, not a `preview` ID, and does not change the default model.
+
 ### Completions (a turn)
 
 `ADP_API_KEY` is sent as `Authorization: Bearer`. `AdpAdapter` serializes DSH messages and tools to OpenAI-shaped JSON and `POST`s `https://api.adp.cloud.tencent.com/chat/completions` (adpworker `base_url`, **no** `/v1`). SSE frames become DSH `StreamChunk`. `/v1/chat/completions` is a different route and returns 401 `not_authorized` for a key that works (or 403s `AccountOverdueError`) on the unprefixed path.

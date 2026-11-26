@@ -16,7 +16,8 @@ export function loadDshCredentials(): void {
   }
   for (const name of REFS) {
     if (process.env[name]?.trim()) continue
-    const match = text.match(new RegExp(`^${name}:\\s*(.+)\\s*$`, 'm'))
+    // DSH keeps secrets under an indented `refs:` map, so allow leading whitespace.
+    const match = text.match(new RegExp(`^\\s+${name}:\\s*(.+)\\s*$`, 'm'))
     const value = match?.[1]?.trim().replace(/^['"]|['"]$/g, '')
     if (value) process.env[name] = value
   }

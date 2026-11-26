@@ -2,9 +2,18 @@
  * OpenAI-compatible SSE translator. Usage is flushed before finish; tool-call
  * arguments stay raw JSON strings.
  */
-import { CallId, EMPTY_RESPONSE_CODE, LlmError } from '@deepseek-ai/dsh-llm'
+import * as dshLlm from '@deepseek-ai/dsh-llm'
+import { EMPTY_RESPONSE_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, FinishReason, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
+
+type ToolCallId = Extract<ContentBlock, { type: 'tool-call' }>['id']
+type ToolCallIdFactory = (id: string) => ToolCallId
+const { ToolCallId: modernCallId, CallId: legacyCallId } = dshLlm as {
+  ToolCallId?: ToolCallIdFactory
+  CallId?: ToolCallIdFactory
+}
+const CallId = modernCallId ?? legacyCallId ?? ((id: string) => id as ToolCallId)
 
 export const DONE = '[DONE]'
 

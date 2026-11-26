@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
+import * as dshSettings from '@deepseek-ai/dsh-settings'
 import { ADP_CORE_SETTINGS_NS } from './core/settings-ns.ts'
 import type { AdpService } from './core/service.ts'
 import {
@@ -12,7 +12,19 @@ import {
 } from './core/hosts.ts'
 
 export const PROXY_SITE_PATH = '/adp/site'
-export const ADP_SITE_SETTINGS_NS = settingsNamespace(ADP_CORE_SETTINGS_NS)
+const legacySettingsNamespace = (dshSettings as { settingsNamespace?: (ns: string) => string }).settingsNamespace
+const legacyInstallSettingsSection = (dshSettings as unknown as {
+  installSettingsSection?: (
+    ctx: Context,
+    ns: string,
+    schema: unknown,
+    defaults: SiteSettings,
+    hooks: { setSource: (source: () => SiteSettings | undefined) => void; onChange: () => void },
+  ) => void
+}).installSettingsSection
+export const ADP_SITE_SETTINGS_NS = typeof legacySettingsNamespace === 'function'
+  ? legacySettingsNamespace(ADP_CORE_SETTINGS_NS)
+  : ADP_CORE_SETTINGS_NS
 
 export interface SiteSpace {
   id: string
@@ -40,7 +52,8 @@ export type SiteView = {
 }
 
 type SettingsLike = {
-  update: (ns: ReturnType<typeof settingsNamespace>, patch: object) => Promise<void>
+  update: (ns: string, patch: object) => Promise<void>
+  configure?: (presentation: { auto?: boolean }) => () => void
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -167,14 +180,23 @@ export async function handleSite(req: IncomingMessage, res: ServerResponse, ctx:
 export function registerSiteSettings(ctx: Context, configVendor: AdpVendor | undefined): void {
   const service = ctx.get('adp') as AdpService | undefined
   if (!service) return
-  if (!ctx.get('settings')) return
-  installSettingsSection(ctx, ADP_SITE_SETTINGS_NS, SiteConfig, {
-    vendor: siteVendorFromConfig(configVendor),
-    spaceId: service.spaceId(),
-  }, {
-    setSource: (current) => service.attachSiteSource(current),
-    onChange: () => undefined,
-  })
+  const settings = ctx.get('settings') as SettingsLike | undefined
+  if (!settings) return
+  if (typeof legacyInstallSettingsSection === 'function') {
+    legacyInstallSettingsSection(ctx, ADP_SITE_SETTINGS_NS, SiteConfig, {
+      vendor: siteVendorFromConfig(configVendor),
+      spaceId: service.spaceId(),
+    }, {
+      setSource: (current) => service.attachSiteSource(current),
+      onChange: () => undefined,
+    })
+    return
+  }
+  if (typeof settings.configure === 'function') {
+    try {
+      ctx.effect(() => settings.configure!({ auto: false }))
+    } catch {}
+  }
 }
 
 export type { SiteVendor }

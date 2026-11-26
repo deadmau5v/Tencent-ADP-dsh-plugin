@@ -44,7 +44,7 @@ describe('agent-loop serialize (official DeepSeek / Kimi / Hunyuan wire rules)',
     expect((messages[0] as { content: unknown }).content).not.toBeNull()
   })
 
-  it('keeps user text and expands tool results as separate role:tool messages', () => {
+  it('keeps user text and expands tool results as separate role:tool messages, replies first', () => {
     const messages = serializeMessages(request([
       {
         role: 'user',
@@ -58,9 +58,11 @@ describe('agent-loop serialize (official DeepSeek / Kimi / Hunyuan wire rules)',
         ],
       } as Message,
     ]))
+    // Replies must answer the preceding assistant call directly; a user message
+    // wedged in front of them makes the gateway reject the request.
     expect(messages).toEqual([
-      { role: 'user', content: 'ok continue' },
       { role: 'tool', tool_call_id: 'call_1', content: 'file list' },
+      { role: 'user', content: 'ok continue' },
     ])
   })
 
@@ -78,6 +80,45 @@ describe('agent-loop serialize (official DeepSeek / Kimi / Hunyuan wire rules)',
     const body = serializeRequest(request([]))
     expect(body.tools).toBeUndefined()
     expect(body.stream).toBe(true)
+  })
+
+  it('serializes attachment images into OpenAI image_url blocks for vision models and degrades to text handle for text-only wire models', () => {
+    const att = {
+      attachmentId: 'sha256:31df701f465a2496',
+      name: 'image.png',
+      width: 502,
+      height: 492,
+      mediaType: 'image/webp',
+    }
+    const imageContext = {
+      versions: new Map([
+        ['sha256:31df701f465a2496', {
+          width: 502,
+          height: 492,
+          mediaType: 'image/webp',
+          data: new Uint8Array([1, 2, 3]),
+        }],
+      ]),
+      resolveImageAccess: () => ({ readonlyPath: '/tmp/obj.webp' }),
+    }
+    const msg = {
+      role: 'user',
+      content: [
+        { type: 'image', attachment: att },
+        { type: 'text', text: '看看这张图' },
+      ],
+    } as unknown as Message
+
+    const visionWire = serializeMessages(request([msg], { model: 'Deepseek/deepseek-v4.1-flash' }), imageContext)
+    expect(Array.isArray((visionWire[0] as { content: unknown }).content)).toBe(true)
+    const parts = (visionWire[0] as { content: Array<Record<string, unknown>> }).content
+    expect(parts.some((p) => p.type === 'image_url')).toBe(true)
+    expect(parts.some((p) => p.type === 'text' && String(p.text).includes('看看这张图'))).toBe(true)
+
+    const glmWire = serializeMessages(request([msg], { model: 'TCADP/glm-5.3' }), imageContext)
+    expect(typeof (glmWire[0] as { content: unknown }).content).toBe('string')
+    expect(String((glmWire[0] as { content: unknown }).content)).toContain('/tmp/obj.webp')
+    expect(String((glmWire[0] as { content: unknown }).content)).toContain('看看这张图')
   })
 })
 

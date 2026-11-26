@@ -15,7 +15,7 @@
       name: '@tencentcloudadp/dsh-adp/llm'
       config:
         providers: [adp]
-        defaultModel: Hunyuan/hy3
+        defaultModel: Deepseek/deepseek-v4.1-flash
     - id: web-adp
       name: '@tencentcloudadp/dsh-adp/web'
     - id: plugins-adp
@@ -48,6 +48,4 @@
         toolName: subagent_adp
         agentName: 旅游助手
         agentDescription: 旅游相关的问题，天气，出行规划，景点信息，门票信息等。
-        backgroundMode: one-shot
-        enableRunInBackground: true
         maxDepth: provider-managed

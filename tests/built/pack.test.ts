@@ -57,9 +57,10 @@ describe('sim-pack', () => {
     expect(existsSync(resolve('cordis.patch.yml'))).toBe(true)
     expect(manifest.dsh?.client?.platform).toBe('web')
     expect(manifest.dsh?.client?.inject).toEqual([
+      '@deepseek-ai/dsh-api-remotes',
       '@deepseek-ai/dsh-client-connection',
       '@deepseek-ai/dsh-client-locale',
-      '@deepseek-ai/dsh-client-runtime',
+      '@deepseek-ai/dsh-client-ui-plugin-manager',
     ])
     expect(manifest.exports?.['./client']).toEqual({ default: './lib/client.js' })
     expect(manifest.exports?.['./subagent']).toEqual({
@@ -87,59 +88,80 @@ describe('sim-pack', () => {
     expect(source).not.toContain('adp-credentials')
   })
 
-  it('client factory registers on a keyed settings.plugin.item slot', () => {
-    const source = readFileSync(resolve('lib/client.js'), 'utf8')
-    const nodeRequire = createRequire(import.meta.url)
-    type ClientMod = { apply: (ctx: { get: () => undefined; effect: () => undefined; slots: unknown }) => void }
-    let loaded: ClientMod | undefined
-    const sandbox = {
-      window: {
-        __ModuleLoader__: {
-          load(entry: { factory: (req: (id: string) => unknown) => ClientMod }) {
-            loaded = entry.factory((id) => {
-              if (id === 'react' || id === 'react/jsx-runtime') return nodeRequire(id)
-              if (id === '@deepseek-ai/dsh-client-ui-primitives') {
-                return {
-                  Button: () => null,
-                  Input: () => null,
-                  StateDot: () => null,
-                  IconChevronDownOutline14: () => null,
-                }
-              }
-              throw new Error(`unexpected client require: ${id}`)
-            })
-          },
-        },
-      },
-    }
-    runInContext(source, createContext(sandbox))
-    expect(loaded?.apply).toBeTypeOf('function')
+  it('client factory registers on a keyed settings.plugin.item slot (DSH 0.1)', () => {
+    const registered = bootClient({ modern: false })
+    expect(registered).toEqual([
+      expect.objectContaining({
+        name: 'settings.plugin.item',
+        key: 'adp-core',
+        id: 'adp-core',
+      }),
+    ])
+  })
 
-    const registered: { name?: string; key?: string }[] = []
-    loaded!.apply({
-      get() {
-        return undefined
-      },
-      effect() {
-        return undefined
-      },
-      slots: {
-        inject(_name: string, factory: () => unknown) {
-          return factory()
-        },
-        register(options: { name: string; key?: string }) {
-          if (options.key === undefined) {
-            throw new Error(`keyed slot "${options.name}" requires options.key`)
-          }
-          registered.push(options)
-          return options
-        },
-      },
-    })
-    expect(registered).toEqual([expect.objectContaining({
-      name: 'settings.plugin.item',
-      key: 'adp-core',
-      id: 'adp-core',
-    })])
+  it('client factory registers the bundle config slot when configForms is served (DSH 0.2)', () => {
+    const registered = bootClient({ modern: true })
+    expect(registered).toEqual([
+      expect.objectContaining({
+        name: 'plugins.bundle.config',
+        key: '@tencentcloudadp/dsh-adp',
+      }),
+    ])
+    expect(registered[0]?.name).not.toBe('settings.plugin.item')
   })
 })
+
+/** Load the built client bundle and run its apply against a fake slot ledger. */
+function bootClient(options: { modern: boolean }): { name?: string; key?: string; id?: string }[] {
+  const source = readFileSync(resolve('lib/client.js'), 'utf8')
+  const nodeRequire = createRequire(import.meta.url)
+  type ClientMod = { apply: (ctx: unknown) => void }
+  let loaded: ClientMod | undefined
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(entry: { factory: (req: (id: string) => unknown) => ClientMod }) {
+          loaded = entry.factory((id) => {
+            if (id === 'react' || id === 'react/jsx-runtime') return nodeRequire(id)
+            throw new Error(`unexpected client require: ${id}`)
+          })
+        },
+      },
+    },
+  }
+  runInContext(source, createContext(sandbox))
+  if (loaded === undefined) throw new Error('client bundle did not register a factory')
+
+  const registered: { name?: string; key?: string; id?: string }[] = []
+  const slots = {
+    inject(_name: string, factory: () => unknown) {
+      return factory()
+    },
+    register(options: { name: string; key?: string; id?: string }) {
+      if (options.key === undefined) throw new Error(`keyed slot "${options.name}" requires options.key`)
+      registered.push(options)
+      return options
+    },
+  }
+  const makeCtx = (services: Record<string, unknown>) => ({
+    get(name: string) {
+      if (name in services) return services[name]
+      return name === 'connection' || name === 'locale' ? undefined : undefined
+    },
+    effect() {
+      return undefined
+    },
+    inject(deps: string[], cb: (ctx: unknown) => void) {
+      if (deps.every((dep) => dep in services || dep === 'remote.credentials')) {
+        cb(makeCtx({ ...services, 'remote.credentials': services['remote.credentials'] ?? {} }))
+      }
+      return undefined
+    },
+    slots,
+  })
+  const services: Record<string, unknown> = options.modern
+    ? { configForms: {}, remote: { credentials: {} }, 'remote.credentials': {} }
+    : {}
+  loaded.apply(makeCtx(services))
+  return registered
+}

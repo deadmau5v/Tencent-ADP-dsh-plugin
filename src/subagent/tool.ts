@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import {
   Config as BaseConfig,
   apply as applyBaseTool,
+  inject as baseInject,
   type Config as BaseToolConfig,
 } from '@deepseek-ai/dsh-tool-subagent'
 
@@ -37,8 +38,17 @@ export const Config = z.intersect([
 
 /** Cordis plugin name. */
 export const name = 'tool-subagent-adp'
-/** Same required services as the official subagent tool. */
-export const inject = ['tools', 'subagents', 'systemPrompt']
+/**
+ * Every service the official tool requires, plus the ADP identity's own.
+ * DSH 0.2.x added `sessionProjections` to the official list; deriving from the
+ * package instead of hard-coding keeps this adapter valid across releases.
+ */
+export const inject = [
+  'tools',
+  'subagents',
+  'systemPrompt',
+  ...(Array.isArray(baseInject) ? baseInject : []),
+].filter((service, index, all) => all.indexOf(service) === index)
 
 function assertNonBlank(label: string, value: string): void {
   if (value.trim().length === 0) throw new TypeError(`tool-subagent-adp: ${label} must not be blank`)
@@ -49,10 +59,10 @@ function assertNonBlank(label: string, value: string): void {
  * @param ctx - context carrying tools, subagents, and system-prompt services.
  * @param config - official tool routing plus external agent name and description.
  */
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   assertNonBlank('agentName', config.agentName)
   assertNonBlank('agentDescription', config.agentDescription)
-  applyBaseTool(ctx, config)
+  await (applyBaseTool as unknown as (ctx: Context, config: Config) => unknown)(ctx, config)
 
   const toolName = config.toolName ?? 'subagent'
   ctx.systemPrompt.section({
